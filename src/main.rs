@@ -36,8 +36,8 @@ const CANVAS_H: f32 = 210.0;
 const DOCK_W: f32 = 179.0;
 const DOCK_H: f32 = 27.0;
 /// The slim bar the island rests as when the dock is switched off.
-const COMPACT_W: f32 = 72.0;
-const COMPACT_H: f32 = 5.0;
+const COMPACT_W: f32 = 134.0;
+const COMPACT_H: f32 = 8.0;
 const PEEK_W: f32 = 185.0;
 const PEEK_H: f32 = 28.0;
 const FLARE: f32 = 12.0;
@@ -215,6 +215,7 @@ fn main() -> Result<()> {
         let origin = POINT { x: (GetSystemMetrics(SM_CXSCREEN) - gfx.width) / 2, y: 0 };
         let cfg = config::load();
         update::AUTO.store(cfg.auto_update, std::sync::atomic::Ordering::Relaxed);
+        let rests_as_dock = cfg.show_notch;
         let state: State = Default::default();
         state.lock().unwrap().weather_location = cfg.weather_location.clone();
         let (tx, rx) = channel();
@@ -226,8 +227,8 @@ fn main() -> Result<()> {
                 media: tx,
                 cfg,
                 origin,
-                width: Spring::at(DOCK_W),
-                height: Spring::at(DOCK_H),
+                width: Spring::at(if rests_as_dock { DOCK_W } else { COMPACT_W }),
+                height: Spring::at(if rests_as_dock { DOCK_H } else { COMPACT_H }),
                 open: false,
                 peek: false,
                 peek_t: 0.0,
@@ -300,6 +301,16 @@ impl App {
             let _ = GetCursorPos(&mut p);
         }
         ((p.x - self.origin.x) as f32 / self.gfx.scale, (p.y - self.origin.y) as f32 / self.gfx.scale)
+    }
+
+    /// Where the resting dock springs to: the hovered size, or its rest size.
+    fn dock_target(&self, peeking: bool, carrying: bool) -> (f32, f32) {
+        let grow = peeking || (self.cfg.show_notch && carrying);
+        match (grow, self.cfg.show_notch) {
+            (true, _) => (PEEK_W, PEEK_H),
+            (false, true) => (DOCK_W, DOCK_H),
+            (false, false) => (COMPACT_W, COMPACT_H),
+        }
     }
 
     fn dock_size(&self) -> (f32, f32) {
@@ -452,25 +463,23 @@ impl App {
         }
 
         let mut resizing = false;
-        if self.open || self.popup.is_some() {
+        // The dock grows and settles on the same springs as the open panel, so
+        // closing from a hover feels like closing from the big panel.
+        let (tw, th) = if self.open {
+            (ui::PANEL_W, ui::PANEL_H)
+        } else if self.popup.is_some() {
+            (270.0, 38.0)
+        } else {
+            self.dock_target(peeking, carrying)
+        };
+        if self.open || self.popup.is_some() || self.width.value != tw || self.height.value != th {
             self.morphing = true;
         }
         if self.morphing {
-            let (tw, th) = if self.open {
-                (ui::PANEL_W, ui::PANEL_H)
-            } else if self.popup.is_some() {
-                (270.0, 38.0)
-            } else {
-                self.dock_size()
-            };
             let w = self.width.resize(tw, dt);
             let h = self.height.resize(th, dt);
             resizing = w || h;
             self.morphing = resizing || self.open || self.popup.is_some();
-        } else {
-            let (w, h) = self.dock_size();
-            self.width = Spring::at(w);
-            self.height = Spring::at(h);
         }
 
         // View switching: the mod's tab spring, with hard stops at both ends.
